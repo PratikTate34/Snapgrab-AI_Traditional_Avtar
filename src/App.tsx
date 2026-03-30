@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
-import { Camera, Image as ImageIcon, Download, RefreshCcw, Loader2, Key, ArrowLeft, SwitchCamera } from 'lucide-react';
+import { Camera, Image as ImageIcon, Download, RefreshCcw, Loader2, Key, ArrowLeft, SwitchCamera, Wand2, ImagePlus, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GoogleGenAI } from '@google/genai';
 
@@ -20,8 +20,11 @@ Preserve 100% facial identity (same face structure, skin tone, expression).
 
 Apply a stylized cartoon caricature look (soft painterly, not photorealistic).
 
-Use a different natural pose each time (random pose such as standing, slight turn, walking, relaxed pose, or namaste). 
+Use a different natural pose each time (random pose such as standing, slight turn, walking, relaxed pose, or namaste). 
 Do not repeat the same pose. Show mid/full body.
+
+CRITICAL COMPOSITION INSTRUCTION: 
+Zoom out and leave a large amount of empty space (headroom) above the person's head. The character must be positioned lower in the frame so the top 20% of the image is just background.
 
 Outfit (match according to gender automatically):
 - male: white veshti with golden border, white shirt, golden angavastram
@@ -29,11 +32,11 @@ Outfit (match according to gender automatically):
 
 Add subtle tilak/bindi, keep hair same.
 
-Background: Highly detailed South Indian temple interior with carved stone pillars.
+Background: South Indian temple setting.
 
-Lighting: Soft cinematic illustration lighting.
+Lighting: soft cinematic illustration lighting.
 
-Style: ultra-detailed digital painting, stylized illustration, masterpiece, high quality.
+Style: ultra-detailed digital painting, stylized illustration.
 
 One character only, single image output, no multiple variations, no duplicates.`;
 
@@ -64,6 +67,9 @@ A properly draped traditional saree with blouse, clean and single color.
 
 Pose:
 Simple natural standing pose, slight body angle, both hands visible.
+
+CRITICAL COMPOSITION INSTRUCTION: 
+Zoom out and leave a large amount of empty space (headroom) above the person's head. The character must be positioned lower in the frame so the top 20% of the image is just background.
 
 Face:
 Add subtle tilak/bindi. Keep hair same.
@@ -109,18 +115,20 @@ export default function App() {
   const [currentScreen, setCurrentScreen] = useState<Screen>('home');
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [generatedImage, setGeneratedImage] = useState<string | null>(null);
+  const [originalGeneratedImage, setOriginalGeneratedImage] = useState<string | null>(null);
+  const [hasOverlay, setHasOverlay] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const videoCallbackRef = useCallback((node: HTMLVideoElement | null) => {
     videoRef.current = node;
     if (node && streamRef.current) {
       node.srcObject = streamRef.current;
-      node.play().catch(console.error);
     }
   }, []);
 
@@ -159,7 +167,6 @@ export default function App() {
       
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
-        videoRef.current.play().catch(console.error);
       }
     } catch (err) {
       console.error("Error accessing camera:", err);
@@ -237,7 +244,7 @@ export default function App() {
         },
         config: {
           imageConfig: {
-            aspectRatio: "16:9",
+            aspectRatio: "9:16",
             imageSize: "4K"
           }
         }
@@ -255,7 +262,10 @@ export default function App() {
         throw new Error('No image generated');
       }
 
-      setGeneratedImage(`data:image/jpeg;base64,${generatedBase64}`);
+      const finalDataUrl = `data:image/jpeg;base64,${generatedBase64}`;
+      setGeneratedImage(finalDataUrl);
+      setOriginalGeneratedImage(finalDataUrl);
+      setHasOverlay(false);
       setCurrentScreen('result');
     } catch (err: any) {
       console.error("Generation error:", err);
@@ -275,8 +285,59 @@ export default function App() {
   const resetApp = () => {
     setCapturedImage(null);
     setGeneratedImage(null);
+    setOriginalGeneratedImage(null);
+    setHasOverlay(false);
     setError(null);
     setCurrentScreen('home');
+  };
+
+  const applyUserOverlay = (overlaySrc: string) => {
+    if (!originalGeneratedImage) return;
+    
+    const baseImg = new Image();
+    baseImg.crossOrigin = "anonymous";
+    baseImg.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = baseImg.width;
+      canvas.height = baseImg.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      
+      // Draw original image
+      ctx.drawImage(baseImg, 0, 0);
+      
+      // Draw user overlay
+      const overlayImg = new Image();
+      overlayImg.crossOrigin = "anonymous";
+      overlayImg.onload = () => {
+        ctx.drawImage(overlayImg, 0, 0, canvas.width, canvas.height);
+        setGeneratedImage(canvas.toDataURL('image/jpeg', 0.9));
+        setHasOverlay(true);
+        // Reset file input so the same file can be selected again if removed
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      };
+      overlayImg.src = overlaySrc;
+    };
+    baseImg.src = originalGeneratedImage;
+  };
+
+  const handleOverlayUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const overlayDataUrl = event.target?.result as string;
+      applyUserOverlay(overlayDataUrl);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const removeOverlay = () => {
+    if (originalGeneratedImage) {
+      setGeneratedImage(originalGeneratedImage);
+      setHasOverlay(false);
+    }
   };
 
   const downloadImage = () => {
@@ -326,7 +387,7 @@ export default function App() {
   }
 
   return (
-    <div className="h-[100dvh] w-full bg-[#1a1512] text-amber-50 font-sans overflow-hidden flex flex-col">
+    <div className="h-[100dvh] w-full bg-[#1a1512] text-amber-50 font-sans flex flex-col overflow-hidden">
       <AnimatePresence mode="wait">
         
         {currentScreen === 'home' && (
@@ -335,7 +396,7 @@ export default function App() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="flex-1 flex flex-col items-center justify-center p-6 relative"
+            className="flex-1 flex flex-col items-center justify-center p-6 relative h-full"
           >
             <div className="absolute inset-0 bg-gradient-to-br from-amber-900/20 via-[#1a1512] to-orange-900/20 z-0" />
             <div className="z-10 text-center max-w-2xl w-full px-4">
@@ -373,9 +434,9 @@ export default function App() {
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 1.05 }}
-            className="flex-1 flex flex-col bg-[#1a1512] relative p-4 md:p-8 overflow-hidden"
+            className="flex-1 flex flex-col bg-[#1a1512] relative p-4 md:p-8 h-full"
           >
-            <div className="w-full max-w-md mx-auto flex items-center justify-between mb-4 md:mb-6">
+            <div className="w-full max-w-5xl mx-auto flex items-center justify-between mb-4 md:mb-6 shrink-0">
               <button 
                 onClick={resetApp}
                 className="w-12 h-12 bg-white/5 rounded-full flex items-center justify-center active:scale-90 transition-all hover:bg-white/10 border border-white/10"
@@ -391,39 +452,38 @@ export default function App() {
               </button>
             </div>
 
-            <div className="flex-1 relative w-full max-w-md mx-auto rounded-[2rem] overflow-hidden bg-black shadow-2xl border border-white/10 flex items-center justify-center">
-              <video 
-                ref={videoCallbackRef} 
-                autoPlay 
-                playsInline 
-                muted 
-                style={{ transform: facingMode === 'user' ? 'scaleX(-1)' : 'none' }}
-                className="absolute inset-0 w-full h-full object-cover z-0"
-                onLoadedMetadata={(e) => {
-                  e.currentTarget.play().catch(console.error);
-                }}
-              />
-              
-              {/* Safe Capture Area Guide */}
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10 p-8">
-                <div className="w-full h-[70%] border-2 border-white/20 rounded-[2rem] relative">
-                  {/* Corner accents */}
-                  <div className="absolute -top-[2px] -left-[2px] w-8 h-8 border-t-4 border-l-4 border-amber-500 rounded-tl-[2rem]" />
-                  <div className="absolute -top-[2px] -right-[2px] w-8 h-8 border-t-4 border-r-4 border-amber-500 rounded-tr-[2rem]" />
-                  <div className="absolute -bottom-[2px] -left-[2px] w-8 h-8 border-b-4 border-l-4 border-amber-500 rounded-bl-[2rem]" />
-                  <div className="absolute -bottom-[2px] -right-[2px] w-8 h-8 border-b-4 border-r-4 border-amber-500 rounded-br-[2rem]" />
+            <div className="flex-1 w-full flex items-center justify-center min-h-0 py-2">
+              <div className="relative h-full aspect-[9/16] rounded-[2rem] overflow-hidden bg-black shadow-2xl border border-white/10 flex items-center justify-center shrink-0">
+                <video 
+                  ref={videoCallbackRef} 
+                  autoPlay 
+                  playsInline 
+                  muted 
+                  style={{ transform: facingMode === 'user' ? 'scaleX(-1)' : 'none' }}
+                  className="absolute inset-0 w-full h-full object-cover z-0"
+                />
+                
+                {/* Safe Capture Area Guide */}
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10 p-6 md:p-10">
+                  <div className="w-full h-[80%] border-2 border-white/20 rounded-[2rem] relative">
+                    {/* Corner accents */}
+                    <div className="absolute -top-[2px] -left-[2px] w-8 h-8 border-t-4 border-l-4 border-amber-500 rounded-tl-[2rem]" />
+                    <div className="absolute -top-[2px] -right-[2px] w-8 h-8 border-t-4 border-r-4 border-amber-500 rounded-tr-[2rem]" />
+                    <div className="absolute -bottom-[2px] -left-[2px] w-8 h-8 border-b-4 border-l-4 border-amber-500 rounded-bl-[2rem]" />
+                    <div className="absolute -bottom-[2px] -right-[2px] w-8 h-8 border-b-4 border-r-4 border-amber-500 rounded-br-[2rem]" />
+                  </div>
                 </div>
-              </div>
 
-              <div className="absolute top-6 left-0 right-0 flex justify-center pointer-events-none z-20">
-                <div className="bg-black/60 backdrop-blur-md px-4 py-2 rounded-full text-xs font-medium border border-white/10 text-white shadow-xl flex items-center gap-2">
-                  <div className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                  Position face in frame
+                <div className="absolute top-6 left-0 right-0 flex justify-center pointer-events-none z-20">
+                  <div className="bg-black/60 backdrop-blur-md px-4 py-2 rounded-full text-xs font-medium border border-white/10 text-white shadow-xl flex items-center gap-2">
+                    <div className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                    Position face in frame
+                  </div>
                 </div>
               </div>
             </div>
             
-            <div className="h-32 flex items-center justify-center mt-4 pb-safe">
+            <div className="h-24 md:h-32 flex items-center justify-center mt-4 shrink-0 pb-safe">
               <button 
                 onClick={capturePhoto}
                 className="w-20 h-20 md:w-24 md:h-24 rounded-full border-[4px] border-amber-500/30 flex items-center justify-center active:scale-90 transition-all shadow-[0_0_30px_rgba(245,158,11,0.2)] hover:border-amber-500/50 group"
@@ -442,9 +502,9 @@ export default function App() {
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -20 }}
-            className="flex-1 flex flex-col p-4 md:p-8 max-w-5xl mx-auto w-full overflow-y-auto"
+            className="flex-1 flex flex-col p-4 md:p-8 max-w-5xl mx-auto w-full h-full"
           >
-            <div className="flex items-center justify-between mb-6 md:mb-10 mt-2 md:mt-4">
+            <div className="flex items-center justify-between mb-6 md:mb-10 mt-2 md:mt-4 shrink-0">
               <button 
                 onClick={() => startCamera()}
                 className="w-10 h-10 md:w-12 md:h-12 bg-white/5 rounded-full flex items-center justify-center border border-white/10 hover:bg-white/10 transition-colors"
@@ -455,39 +515,39 @@ export default function App() {
               <div className="w-10 md:w-12" /> {/* Spacer for centering */}
             </div>
 
-            <div className="flex-1 flex flex-col md:flex-row gap-8 md:gap-12 items-center justify-center">
-              <div className="relative aspect-[3/4] w-full max-w-[280px] md:max-w-[360px] rounded-3xl overflow-hidden shadow-2xl border border-white/10 shrink-0">
+            <div className="flex-1 flex flex-col items-center justify-center min-h-0 w-full pb-4 md:pb-8">
+              <div className="flex-1 relative flex items-center justify-center min-h-0 w-full mb-6">
                 {capturedImage && (
                   <img 
                     src={capturedImage} 
                     alt="Captured" 
-                    className="w-full h-full object-cover"
+                    className="max-w-full max-h-full object-contain rounded-3xl shadow-2xl border border-white/10"
                   />
                 )}
               </div>
 
-              <div className="w-full max-w-md flex flex-col justify-center">
+              <div className="w-full max-w-md flex flex-col justify-center shrink-0">
                 {error && (
-                  <div className="bg-red-500/10 border border-red-500/50 text-red-400 p-4 rounded-xl mb-6 text-sm text-center">
+                  <div className="bg-red-500/10 border border-red-500/50 text-red-400 p-4 rounded-xl mb-4 text-sm text-center">
                     {error}
                   </div>
                 )}
 
-                <div className="space-y-4 w-full">
+                <div className="space-y-3 md:space-y-4 w-full">
                   <button 
                     onClick={() => generateImage(PROMPT_1)}
-                    className="w-full bg-gradient-to-r from-amber-500 to-orange-600 text-white font-medium text-lg md:text-xl py-5 px-6 rounded-2xl hover:opacity-90 transition-opacity active:scale-95 flex items-center justify-between group shadow-lg shadow-orange-900/20"
+                    className="w-full bg-gradient-to-r from-amber-500 to-orange-600 text-white font-medium text-base md:text-lg py-4 px-6 rounded-2xl hover:opacity-90 transition-opacity active:scale-95 flex items-center justify-between group shadow-lg shadow-orange-900/20"
                   >
                     <span>Traditional Temple Look</span>
-                    <ImageIcon className="w-6 h-6 opacity-50 group-hover:opacity-100 transition-opacity" />
+                    <ImageIcon className="w-5 h-5 opacity-50 group-hover:opacity-100 transition-opacity" />
                   </button>
                   
                   <button 
                     onClick={() => generateImage(PROMPT_2)}
-                    className="w-full bg-gradient-to-r from-stone-700 to-stone-900 text-white font-medium text-lg md:text-xl py-5 px-6 rounded-2xl hover:opacity-90 transition-opacity active:scale-95 flex items-center justify-between group shadow-lg shadow-black/20"
+                    className="w-full bg-gradient-to-r from-stone-700 to-stone-900 text-white font-medium text-base md:text-lg py-4 px-6 rounded-2xl hover:opacity-90 transition-opacity active:scale-95 flex items-center justify-between group shadow-lg shadow-black/20"
                   >
                     <span>Stylish Cultural Look</span>
-                    <ImageIcon className="w-6 h-6 opacity-50 group-hover:opacity-100 transition-opacity" />
+                    <ImageIcon className="w-5 h-5 opacity-50 group-hover:opacity-100 transition-opacity" />
                   </button>
                 </div>
               </div>
@@ -530,30 +590,73 @@ export default function App() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="flex-1 flex flex-col bg-black relative"
+            className="flex-1 flex flex-col bg-[#1a1512] relative h-full"
           >
-            <div className="flex-1 relative flex items-center justify-center p-4 md:p-8">
-              {generatedImage && (
-                <img 
-                  src={generatedImage} 
-                  alt="Generated Artwork" 
-                  className="max-w-full max-h-full object-contain rounded-2xl shadow-2xl"
+            <div className="flex-1 flex flex-col md:flex-row p-4 md:p-8 gap-6 min-h-0 w-full max-w-6xl mx-auto">
+              {/* Image Container */}
+              <div className="flex-1 relative flex items-center justify-center min-h-0 w-full">
+                {generatedImage && (
+                  <img 
+                    src={generatedImage} 
+                    alt="Generated Artwork" 
+                    className="max-w-full max-h-full object-contain rounded-3xl shadow-2xl border border-white/10"
+                  />
+                )}
+              </div>
+              
+              {/* Overlay Options Card */}
+              <div className="w-full md:w-80 lg:w-96 bg-white/5 border border-white/10 rounded-3xl p-6 flex flex-col gap-4 shrink-0 shadow-xl mx-auto md:mx-0 self-center">
+                <div className="flex items-center gap-3 mb-2">
+                  <div className="w-10 h-10 rounded-full bg-amber-500/20 flex items-center justify-center">
+                    <Wand2 className="w-5 h-5 text-amber-400" />
+                  </div>
+                  <h3 className="text-xl font-serif font-bold text-amber-50">Custom Overlay</h3>
+                </div>
+                <p className="text-sm text-amber-200/70 mb-2">
+                  Upload your own transparent PNG frame or overlay to add to the generated artwork.
+                </p>
+                
+                <input 
+                  type="file" 
+                  accept="image/png, image/jpeg" 
+                  ref={fileInputRef} 
+                  onChange={handleOverlayUpload} 
+                  className="hidden" 
                 />
-              )}
+
+                {!hasOverlay ? (
+                  <button 
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full bg-white/10 hover:bg-white/20 text-white font-medium py-3 px-4 rounded-xl transition-colors active:scale-95 flex items-center justify-center gap-2 border border-white/10"
+                  >
+                    <ImagePlus className="w-5 h-5" />
+                    <span>Upload Custom Overlay</span>
+                  </button>
+                ) : (
+                  <button 
+                    onClick={removeOverlay}
+                    className="w-full bg-red-500/10 hover:bg-red-500/20 text-red-400 font-medium py-3 px-4 rounded-xl transition-colors active:scale-95 flex items-center justify-center gap-2 border border-red-500/20"
+                  >
+                    <X className="w-5 h-5" />
+                    <span>Remove Overlay</span>
+                  </button>
+                )}
+              </div>
             </div>
             
-            <div className="bg-[#1a1512] border-t border-white/5 p-4 md:p-6 pb-safe">
+            {/* Bottom Actions */}
+            <div className="bg-[#1a1512] border-t border-white/5 p-4 md:p-6 pb-safe shrink-0 z-10">
               <div className="max-w-2xl mx-auto flex flex-col sm:flex-row gap-4 w-full">
                 <button 
                   onClick={resetApp}
                   className="w-full sm:flex-1 bg-white/5 text-white font-medium py-4 px-6 rounded-2xl hover:bg-white/10 transition-colors active:scale-95 flex items-center justify-center gap-2 border border-white/10"
                 >
                   <RefreshCcw className="w-5 h-5" />
-                  <span>Try Again</span>
+                  <span>Start Over</span>
                 </button>
                 <button 
                   onClick={downloadImage}
-                  className="w-full sm:flex-1 bg-gradient-to-r from-amber-500 to-orange-600 text-white font-medium py-4 px-6 rounded-2xl hover:opacity-90 transition-colors active:scale-95 flex items-center justify-center gap-2"
+                  className="w-full sm:flex-1 bg-gradient-to-r from-amber-500 to-orange-600 text-white font-medium py-4 px-6 rounded-2xl hover:opacity-90 transition-colors active:scale-95 flex items-center justify-center gap-2 shadow-[0_0_30px_rgba(245,158,11,0.2)]"
                 >
                   <Download className="w-5 h-5" />
                   <span>Save Photo</span>
