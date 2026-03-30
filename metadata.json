@@ -1,0 +1,7 @@
+{
+  "name": "AI Traditional Avtar ",
+  "description": "Transform your photos into South Indian traditional and cultural looks using AI.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
